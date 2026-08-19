@@ -28,8 +28,9 @@ export default function MovieCard({ movie }) {
   const primaryGenre = movie.genres?.[0] || 'default';
   const gradient = genreGradients[primaryGenre] || genreGradients['default'];
   const icon = genreIcons[primaryGenre] || '🎬';
-  const imdbUrl = `https://www.imdb.com/title/${movie.imdb_id}/`;
-
+const imdbUrl = movie.imdb_id
+  ? `https://www.imdb.com/title/${movie.imdb_id}/`
+  : `https://www.imdb.com/find/?q=${encodeURIComponent(movie.title + ' ' + movie.year)}`;
   return (
     <a href={imdbUrl} target="_blank" rel="noopener noreferrer" className={styles.card}>
 

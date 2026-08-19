@@ -24,7 +24,10 @@ export default function Home() {
         body: JSON.stringify({ preferences: query }),
       });
 
-      if (!response.ok) throw new Error('Failed to fetch recommendations.');
+      if (!response.ok) {
+        const errData = await response.json().catch(() => ({}));
+        throw new Error(errData.error || 'Failed to fetch recommendations.');
+      }
 
       const data = await response.json();
       setMovies(data.movies);
@@ -48,7 +51,10 @@ export default function Home() {
         }),
       });
 
-      if (!response.ok) throw new Error('Failed to load more.');
+      if (!response.ok) {
+        const errData = await response.json().catch(() => ({}));
+        throw new Error(errData.error || 'Failed to load more.');
+      }
 
       const data = await response.json();
       setMovies((prev) => [...prev, ...data.movies]); // ✅ appends below existing

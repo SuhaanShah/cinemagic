@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import Groq from 'groq-sdk';
 
-const client = new Groq({ apiKey: process.env.GROQ_API_KEY });
+const MODELS = ['openai/gpt-oss-120b', 'openai/gpt-oss-20b', 'groq/compound-mini'];
 
 export async function POST(req) {
   try {
@@ -10,6 +10,16 @@ export async function POST(req) {
     if (!preferences) {
       return NextResponse.json({ error: 'Preferences are required' }, { status: 400 });
     }
+
+    const apiKey = process.env.GROQ_API_KEY;
+    if (!apiKey) {
+      return NextResponse.json(
+        { error: 'GROQ_API_KEY is missing in environment variables.' },
+        { status: 500 }
+      );
+    }
+
+    const client = new Groq({ apiKey });
 
     const systemPrompt = `You are a world-class movie recommendation expert.
 The user will describe what they want to watch.
@@ -28,32 +38,58 @@ Your response MUST be ONLY a valid JSON object with no markdown formatting:
 }
 Only recommend real, well-known movies. Do not include any other text, just the raw JSON.`;
 
-    const response = await client.chat.completions.create({
-      model: 'llama-3.1-8b-instant',
-      messages: [
-        { role: 'system', content: systemPrompt },
-        { role: 'user', content: preferences }
-      ],
-      temperature: 0.7,
-    });
+    let response;
+    let lastError;
+
+    for (const model of MODELS) {
+      try {
+        response = await client.chat.completions.create({
+          model,
+          messages: [
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: preferences }
+          ],
+          response_format: { type: 'json_object' },
+          temperature: 0.7,
+        });
+
+        if (response?.choices?.[0]?.message?.content) {
+          break;
+        }
+      } catch (err) {
+        console.warn(`Model ${model} failed:`, err.message);
+        lastError = err;
+      }
+    }
+
+    if (!response?.choices?.[0]?.message?.content) {
+      throw lastError || new Error('Failed to generate recommendations from AI models.');
+    }
 
     const messageContent = response.choices[0].message.content.trim();
 
     let parsedData;
     try {
       const cleanJson = messageContent
-        .replace(/^```json/i, '').replace(/^```/i, '').replace(/```$/i, '').trim();
+        .replace(/^```json/i, '')
+        .replace(/^```/i, '')
+        .replace(/```$/i, '')
+        .trim();
       parsedData = JSON.parse(cleanJson);
     } catch (e) {
-      console.error('JSON Parse Error:', e);
-      throw new Error('Failed to parse response. Please try again.');
+      console.error('JSON Parse Error:', e, 'Content:', messageContent);
+      throw new Error('Failed to parse AI response. Please try again.');
     }
 
     const omdbKey = process.env.OMDB_API_KEY;
 
-    // Search OMDB by title + year — much more accurate than using AI-generated IDs
+    // Search OMDB by title + year for movie posters and ratings
     const moviesWithPosters = await Promise.all(
-      parsedData.movies.map(async (movie) => {
+      (parsedData.movies || []).map(async (movie) => {
+        if (!omdbKey) {
+          return { ...movie, poster: null, imdb_id: null, runtime: null, rating: null };
+        }
+
         try {
           const omdbRes = await fetch(
             `https://www.omdbapi.com/?t=${encodeURIComponent(movie.title)}&y=${movie.year}&type=movie&apikey=${omdbKey}`
@@ -69,7 +105,7 @@ Only recommend real, well-known movies. Do not include any other text, just the 
               rating: omdbData.imdbRating && omdbData.imdbRating !== 'N/A' ? omdbData.imdbRating : null,
             };
           } else {
-            // Try without year if not found
+            // Try without year if not found with year
             const retryRes = await fetch(
               `https://www.omdbapi.com/?t=${encodeURIComponent(movie.title)}&type=movie&apikey=${omdbKey}`
             );
@@ -83,10 +119,10 @@ Only recommend real, well-known movies. Do not include any other text, just the 
                 rating: retryData.imdbRating && retryData.imdbRating !== 'N/A' ? retryData.imdbRating : null,
               };
             }
-            return { ...movie, poster: null, imdb_id: null };
+            return { ...movie, poster: null, imdb_id: null, runtime: null, rating: null };
           }
         } catch {
-          return { ...movie, poster: null, imdb_id: null };
+          return { ...movie, poster: null, imdb_id: null, runtime: null, rating: null };
         }
       })
     );
